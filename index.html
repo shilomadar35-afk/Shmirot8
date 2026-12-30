@@ -251,6 +251,11 @@ canvas#snake{width:100%;max-width:340px;aspect-ratio:1;display:block;margin:0 au
 .price small{font-size:16px;color:var(--muted);font-family:"Assistant",sans-serif}
 .profile-head{display:flex;gap:14px;align-items:center}
 .profile-head .avatar{width:72px;height:72px;font-size:28px}
+.avatar-preview{display:flex;gap:14px;align-items:center;background:#0a120d;border:1px solid var(--line);border-radius:16px;padding:12px;margin:-4px 0 14px}
+.avatar-preview img{width:96px;height:96px;border-radius:50%;object-fit:cover;flex:none;border:2px solid var(--olive)}
+.avatar-preview .ap-body{min-width:0}
+.avatar-preview .ap-actions{display:flex;gap:8px;flex-wrap:wrap}
+.avatar-preview p{margin:8px 0 0}
 nav.bottom{
   position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(560px,100%);
   background:rgba(10,17,13,.94);backdrop-filter:blur(14px);border-top:1px solid var(--line);
@@ -926,7 +931,7 @@ body.compact h2.screen-title{font-size:27px;margin-bottom:10px}
   <!-- ===== פרופיל ===== -->
   <section class="screen" id="screen-profile">
     <h2 class="screen-title">פרופיל</h2>
-    <p class="muted small" style="margin:-6px 0 14px">גרסת אפליקציה: 30.12 · תיקון התחברות</p>
+    <p class="muted small" style="margin:-6px 0 14px">גרסת אפליקציה: 30.12 · תיקון תמונת פרופיל</p>
 
     <div class="card" id="authCard">
       <h3>חשבון ו־Premium</h3>
@@ -959,6 +964,16 @@ body.compact h2.screen-title{font-size:27px;margin-bottom:10px}
       <label class="field" style="margin-top:16px"><span>שם או כינוי</span><input id="editName"></label>
       <label class="field"><span>תאריך שחרור</span><input type="date" id="editDischarge"></label>
       <label class="field"><span>תמונת פרופיל</span><input type="file" id="avatarFile" accept="image/*"></label>
+      <div class="avatar-preview hidden" id="avatarPreviewWrap">
+        <img id="avatarPreview" alt="תצוגה מקדימה של תמונת הפרופיל">
+        <div class="ap-body">
+          <div class="ap-actions">
+            <button type="button" class="btn secondary" id="avatarFlip" aria-label="הפוך את תמונת הפרופיל ימין־שמאל"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M8 7 4 12l4 5"/><path d="m16 7 4 5-4 5"/></svg>הפוך</button>
+            <button type="button" class="btn secondary" id="avatarRotate" aria-label="סובב את תמונת הפרופיל"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 3v4h-4"/></svg>סובב</button>
+          </div>
+          <p class="muted small">התמונה הפוכה או על הצד? לחץ "הפוך" / "סובב" עד שהיא נראית נכון, ואז "שמור פרופיל".</p>
+        </div>
+      </div>
       <div class="row">
         <button class="btn" id="saveProfile">שמור פרופיל</button>
         <button class="btn secondary" id="logoutBtn">יציאה מהחשבון</button>
@@ -2758,7 +2773,8 @@ function renderProfile(){
      ("ההתחברות פגה" מיד אחרי התחברות תקינה). */
   var localAv = null;
   try { localAv = JSON.parse(localStorage.getItem("al-hamishmar-avatar") || "null"); } catch(e){}
-  var avData = safeImgUrl(md.avatar_data ||
+  var avData = (typeof pendingAvatar !== "undefined" && pendingAvatar) ||
+    safeImgUrl(md.avatar_data ||
     (localAv && localAv.user_id === user.id ? localAv.data : null));
   if (avData) av.innerHTML = '<img alt="תמונת פרופיל" src="' + esc(avData) + '">';
   else av.textContent = name.trim().charAt(0) || "?";
@@ -2857,28 +2873,78 @@ $("#logoutBtn").addEventListener("click", function(){
 
 /* שמירת פרופיל + תמונה (מוקטנת) ב-Supabase */
 var pendingAvatar = null;
+function showAvatarPreview(){
+  if (!pendingAvatar) return;
+  $("#profileAvatar").innerHTML = '<img alt="תמונת פרופיל" src="' + pendingAvatar + '">';
+  $("#avatarPreview").src = pendingAvatar;
+  $("#avatarPreviewWrap").classList.remove("hidden");
+}
+function hideAvatarPreview(){
+  $("#avatarPreviewWrap").classList.add("hidden");
+  $("#avatarPreview").removeAttribute("src");
+  $("#avatarFile").value = "";
+}
 $("#avatarFile").addEventListener("change", function(){
   var file = this.files && this.files[0];
+  this.value = ""; /* מאפשר לבחור שוב את אותה תמונה */
   if (!file) return;
   if (file.type && file.type.indexOf("image/") !== 0){ toast("בחר קובץ תמונה"); return; }
   if (file.size > 15 * 1024 * 1024){ toast("התמונה גדולה מדי — נסה תמונה קטנה יותר"); return; }
-  var img = new Image();
-  var url = URL.createObjectURL(file);
-  img.onload = function(){
+  var finish = function(source, w, h){
     var size = 256;
     var canvas = document.createElement("canvas");
     canvas.width = size; canvas.height = size;
-    var ctx = canvas.getContext("2d");
-    var side = Math.min(img.width, img.height);
-    ctx.drawImage(img, (img.width-side)/2, (img.height-side)/2, side, side, 0, 0, size, size);
+    var side = Math.min(w, h);
+    canvas.getContext("2d").drawImage(source, (w-side)/2, (h-side)/2, side, side, 0, 0, size, size);
     pendingAvatar = canvas.toDataURL("image/jpeg", 0.82);
+    showAvatarPreview();
+    toast("התמונה מוכנה — אם היא הפוכה לחץ \"הפוך\", ואז שמור פרופיל");
+  };
+  /* מצלמת האייפון (בחירת קובץ ← צילום) שומרת כיוון ב-EXIF: בלי יישור
+     הסלפי נשמר הפוך/על הצד. galleryToCanvas מיישר כמו בסטורי. */
+  if (typeof galleryToCanvas === "function"){
+    galleryToCanvas(file).then(function(canvas){
+      finish(canvas, canvas.width, canvas.height);
+    }).catch(function(){ toast("לא הצלחתי לקרוא את התמונה"); });
+    return;
+  }
+  var img = new Image();
+  var url = URL.createObjectURL(file);
+  img.onload = function(){
+    finish(img, img.width, img.height);
     URL.revokeObjectURL(url);
-    $("#profileAvatar").innerHTML = '<img alt="תמונת פרופיל" src="' + pendingAvatar + '">';
-    toast("התמונה מוכנה — לחץ שמור פרופיל");
   };
   img.onerror = function(){ URL.revokeObjectURL(url); toast("לא הצלחתי לקרוא את התמונה"); };
   img.src = url;
 });
+/* היפוך/סיבוב ידני בתצוגה המקדימה, כמו בסטורי: מתקן את קובץ התמונה
+   עצמו (pendingAvatar) לפני השמירה, לא רק את התצוגה. */
+function transformPendingAvatar(rotate){
+  if (!pendingAvatar) return;
+  var img = new Image();
+  img.onload = function(){
+    var w = img.naturalWidth, h = img.naturalHeight;
+    var canvas = document.createElement("canvas");
+    canvas.width = rotate ? h : w;
+    canvas.height = rotate ? w : h;
+    var ctx = canvas.getContext("2d");
+    if (rotate){
+      ctx.translate(canvas.width, 0);
+      ctx.rotate(Math.PI / 2);
+    } else {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(img, 0, 0);
+    pendingAvatar = canvas.toDataURL("image/jpeg", 0.82);
+    showAvatarPreview();
+    toast(rotate ? "התמונה סובבה — לחץ שמור פרופיל" : "התמונה התהפכה — לחץ שמור פרופיל");
+  };
+  img.onerror = function(){ toast("לא הצלחתי להפוך את התמונה"); };
+  img.src = pendingAvatar;
+}
+$("#avatarFlip").addEventListener("click", function(){ transformPendingAvatar(false); });
+$("#avatarRotate").addEventListener("click", function(){ transformPendingAvatar(true); });
 $("#saveProfile").addEventListener("click", function(){
   if (!session){ toast("התחבר קודם"); return; }
   var btn = $("#saveProfile"), done = busyBtn(btn, "שומר…");
@@ -2899,6 +2965,7 @@ $("#saveProfile").addEventListener("click", function(){
     renderProfile(); renderTourney(); tickHome();
     /* מעלים תמונה ל-Storage לפני שמנקים pendingAvatar, אחרת היא אובדת */
     if (window.__upsertProfile) window.__upsertProfile();
+    hideAvatarPreview();
     showAlert("#profileAlert", "הפרופיל נשמר ✓", true);
   }).catch(function(err){
     if (err.authExpired && window.__forceRelogin) window.__forceRelogin(err.message);
@@ -5287,6 +5354,7 @@ function clearUserCache(){
   closeCamera();
   resetStoryDraft();
   pendingAvatar = null;
+  if (typeof hideAvatarPreview === "function") hideAvatarPreview();
   window.__premiumEntitled = false;
   knownNotifIds = null;
   lastSharedLoad = 0; lastHeartbeat = 0; lastCleanupInfo = "";
@@ -5468,7 +5536,7 @@ function urlBase64ToUint8Array(base64){
   for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
   return out;
 }
-var APP_BUILD = "2026-12-30-loginfix1";
+var APP_BUILD = "2026-12-30-avatarflip1";
 /* בדיקת גרסה טרייה: אם במכשיר רצה עותק ישן מהמטמון (אייקון מסך בית),
    מורידים את index.html בלי מטמון, ואם החותמת שונה — מנקים מטמונים
    וטוענים פעם אחת את הגרסה החדשה. בלי למחוק אייקון ובלי להתחבר מחדש. */
