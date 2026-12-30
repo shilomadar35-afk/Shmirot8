@@ -313,7 +313,7 @@ ul.clean{margin:0;padding-inline-start:20px;color:var(--muted);line-height:1.8}
 .viewer-back{position:fixed;inset:0;background:#000;z-index:120;display:none;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .viewer-back.show{display:block}
 .story-stage{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden}
-.story-stage img{width:100%;height:100%;object-fit:cover;-webkit-user-drag:none;pointer-events:none}
+.story-stage img{width:100%;height:100%;object-fit:cover;-webkit-user-drag:none;pointer-events:none;transform:none}
 .story-text-big{font-family:"Rubik",sans-serif;font-weight:900;font-size:clamp(30px,9vw,46px);text-align:center;padding:28px;line-height:1.35;white-space:pre-wrap;word-break:break-word}
 .story-caption{position:absolute;bottom:96px;left:18px;right:18px;text-align:center;font-size:21px;font-weight:800;text-shadow:0 2px 14px rgba(0,0,0,.85);white-space:pre-wrap}
 .story-top{position:absolute;top:0;left:0;right:0;padding:calc(12px + env(safe-area-inset-top,0px)) 16px 10px;background:linear-gradient(180deg,rgba(0,0,0,.65),transparent);z-index:3}
@@ -402,7 +402,7 @@ button.busy{opacity:.65;pointer-events:none}
 .cam-error h3{font-family:"Rubik",sans-serif;font-size:24px;margin:0 0 8px;color:#fff}
 .cam-error p{color:#cbd5e1;line-height:1.6;margin:0 0 18px}
 .cam-error .btn{margin-bottom:10px}
-.story-preview{width:100%;aspect-ratio:9/16;max-height:54dvh;object-fit:cover;border-radius:18px;background:#000;margin-bottom:12px;display:block}
+.story-preview{width:100%;aspect-ratio:9/16;max-height:54dvh;object-fit:cover;border-radius:18px;background:#000;margin-bottom:12px;display:block;transform:none}
 .composer-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:12px}
 @media(prefers-reduced-motion:reduce){.cam-flash,.cam-shutter i{transition:none}}
 /* ===== עדכונים והתראות אייפון ===== */
@@ -4746,8 +4746,9 @@ function openComposer(){
 $("#composerClose").addEventListener("click", function(){ $("#composerModal").classList.remove("show"); });
 
 /* ===== מצלמת סטורי בתוך האפליקציה =====
-   התצוגה הקדמית היא מראה (כמו באינסטגרם), אבל הצילום נחתך מהזרם הגולמי
-   בלי שיקוף — התמונה שנשמרת ומועלית היא בכיוון האמיתי ולא הפוכה. */
+   כמו באינסטגרם: התצוגה הקדמית היא מראה, וגם התמונה המצולמת נשמרת
+   מראה בדיוק כמו הפריוויו — בלי שהיא תתהפך לצד השני אחרי הצילום.
+   מצלמה אחורית: בלי מראה, בפריוויו ובצילום כאחד. */
 var camStream = null, camFacing = "user", camToken = 0, storyPreviewUrl = null;
 function stopCamera(){
   camToken++;
@@ -4796,7 +4797,7 @@ function startCamera(facing, retried){
     var actual = (track && track.getSettings && track.getSettings().facingMode) || facing;
     camFacing = actual === "environment" ? "environment" : "user";
     var v = $("#camVideo");
-    v.classList.toggle("mirror", camFacing === "user"); /* רק התצוגה מראה */
+    v.classList.toggle("mirror", camFacing === "user"); /* קדמית: פריוויו וצילום שניהם מראה */
     v.srcObject = stream;
     var p = v.play();
     if (p && p.catch) p.catch(function(){});
@@ -4836,7 +4837,7 @@ function setStoryImage(canvas){
     storyImageBlob = blob;
     if (storyPreviewUrl) URL.revokeObjectURL(storyPreviewUrl);
     storyPreviewUrl = URL.createObjectURL(blob);
-    $("#storyPreview").src = storyPreviewUrl; /* בדיוק מה שיועלה, בלי היפוך */
+    $("#storyPreview").src = storyPreviewUrl; /* אותו blob שיועלה לסטורי — זהה לפריוויו, בלי היפוך נוסף */
     showComposer();
   }, "image/jpeg", 0.88);
 }
@@ -4885,7 +4886,9 @@ $("#camShutter").addEventListener("click", function(){
   var flash = $("#camFlash");
   flash.classList.add("go");
   requestAnimationFrame(function(){ requestAnimationFrame(function(){ flash.classList.remove("go"); }); });
-  /* חיתוך מרכזי ל־9:16 מהפריים הגולמי — בלי scaleX(-1), בלי שיקוף */
+  /* חיתוך מרכזי ל־9:16. במצלמה קדמית שומרים מראה (scaleX(-1)) בדיוק כמו
+     הפריוויו, כדי שהתמונה לא תתהפך אחרי הצילום; באחורית בלי היפוך.
+     מקור האמת הוא מחלקת mirror על הווידאו — מה שרואים זה מה שנשמר. */
   var target = 9 / 16, sw = v.videoWidth, sh = v.videoHeight, sx = 0, sy = 0;
   if (sw / sh > target){ var cw = Math.round(sh * target); sx = Math.round((sw - cw) / 2); sw = cw; }
   else { var ch = Math.round(sw / target); sy = Math.round((sh - ch) / 2); sh = ch; }
@@ -4893,7 +4896,12 @@ $("#camShutter").addEventListener("click", function(){
   var canvas = document.createElement("canvas");
   canvas.width = Math.round(sw * scale);
   canvas.height = Math.round(sh * scale);
-  canvas.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  var ctx = canvas.getContext("2d");
+  if (v.classList.contains("mirror")){
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(v, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   setStoryImage(canvas);
 });
 $("#bgSwatches").innerHTML = BG_OPTIONS.map(function(bg, i){
